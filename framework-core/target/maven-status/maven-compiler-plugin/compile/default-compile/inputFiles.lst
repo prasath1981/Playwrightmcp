@@ -1,0 +1,7 @@
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/config/ConfigManager.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/data/TestDataLoader.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/retry/RetryAnalyzer.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/client/PlanningToolsClient.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/config/TestConfig.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/utils/WaitUtils.java
+/home/ubuntu/citi-financial-planning-automation/framework-core/src/main/java/com/citi/automation/core/reporting/AllureManager.java

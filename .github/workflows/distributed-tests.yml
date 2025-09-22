@@ -1,0 +1,62 @@
+name: Run Distributed Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      shard_count:
+        description: 'Number of test shards'
+        required: true
+        default: '4'
+        type: string
+      tags:
+        description: 'Cucumber tags to run'
+        required: true
+        default: '@happy'
+        type: string
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  run-distributed-tests:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Run distributed tests on ECS
+      run: |
+        SHARD_COUNT=${{ github.event.inputs.shard_count }}
+        TAGS="${{ github.event.inputs.tags }}"
+        
+        echo "Running $SHARD_COUNT shards with tags: $TAGS"
+        
+        # Get default VPC and subnet
+        VPC_ID=$(aws ec2 describe-vpcs --filters "Name=is-default,Values=true" --query "Vpcs[0].VpcId" --output text)
+        SUBNET_ID=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC_ID" --query "Subnets[0].SubnetId" --output text)
+        SG_ID=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=citi-financial-planning-automation-ecs-tasks" --query "SecurityGroups[0].GroupId" --output text)
+        
+        # Run tasks in parallel
+        for i in $(seq 1 $SHARD_COUNT); do
+          echo "Starting shard $i of $SHARD_COUNT"
+          aws ecs run-task \
+            --cluster citi-financial-planning-automation-cluster \
+            --task-definition citi-financial-planning-automation-test-runner \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_ID],securityGroups=[$SG_ID],assignPublicIp=ENABLED}" \
+            --overrides "{\"containerOverrides\":[{\"name\":\"test-runner\",\"environment\":[{\"name\":\"SHARD_INDEX\",\"value\":\"$i\"},{\"name\":\"SHARD_TOTAL\",\"value\":\"$SHARD_COUNT\"},{\"name\":\"TAGS\",\"value\":\"$TAGS\"}]}]}" &
+        done
+        
+        echo "All $SHARD_COUNT test shards started"
+        wait
+        echo "All test shards completed"
+
+    - name: Check task status
+      run: |
+        echo "Checking ECS task status..."
+        aws ecs list-tasks --cluster citi-financial-planning-automation-cluster --family citi-financial-planning-automation-test-runner

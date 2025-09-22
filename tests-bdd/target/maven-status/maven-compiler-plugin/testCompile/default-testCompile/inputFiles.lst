@@ -1,0 +1,8 @@
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/runners/TestRunner.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/config/TestContext.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/steps/CalculatorSteps.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/hooks/TestHooks.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/config/CucumberConfiguration.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/steps/CommonSteps.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/steps/NavigationSteps.java
+/home/ubuntu/citi-financial-planning-automation/tests-bdd/src/test/java/com/citi/automation/bdd/steps/ValidationSteps.java

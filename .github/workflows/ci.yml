@@ -1,0 +1,154 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 21
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+
+    - name: Cache Maven dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.m2
+        key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+        restore-keys: ${{ runner.os }}-m2
+
+    - name: Install Playwright browsers
+      run: |
+        mvn exec:java -e -D exec.mainClass=com.microsoft.playwright.CLI -D exec.args="install --with-deps chromium" -f framework-ui/pom.xml
+
+    - name: Run tests (Shard ${{ matrix.shard }})
+      run: |
+        mvn clean test -Dtest=TestRunner \
+          -DHEADLESS=true \
+          -DTAGS='@smoke' \
+          -DSHARD_INDEX=${{ matrix.shard }} \
+          -DSHARD_TOTAL=4 \
+          -DPARALLELISM=2
+      env:
+        USER_AGENT: QE-Automation
+
+    - name: Generate Allure Report
+      if: always()
+      run: |
+        mvn allure:report
+
+    - name: Upload test results
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-results-shard-${{ matrix.shard }}
+        path: |
+          target/allure-results/
+          target/cucumber-reports/
+          target/surefire-reports/
+
+    - name: Upload screenshots on failure
+      if: failure()
+      uses: actions/upload-artifact@v3
+      with:
+        name: screenshots-shard-${{ matrix.shard }}
+        path: target/screenshots/
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Build and push test runner image
+      run: |
+        docker build -f infra/docker/Dockerfile.runner -t $ECR_REGISTRY/citi-financial-planning-automation-test-runner:$GITHUB_SHA .
+        docker tag $ECR_REGISTRY/citi-financial-planning-automation-test-runner:$GITHUB_SHA $ECR_REGISTRY/citi-financial-planning-automation-test-runner:latest
+        docker push $ECR_REGISTRY/citi-financial-planning-automation-test-runner:$GITHUB_SHA
+        docker push $ECR_REGISTRY/citi-financial-planning-automation-test-runner:latest
+
+    - name: Build and push MCP server image
+      run: |
+        docker build -f infra/docker/Dockerfile.mcp -t $ECR_REGISTRY/citi-financial-planning-automation-mcp-server:$GITHUB_SHA .
+        docker tag $ECR_REGISTRY/citi-financial-planning-automation-mcp-server:$GITHUB_SHA $ECR_REGISTRY/citi-financial-planning-automation-mcp-server:latest
+        docker push $ECR_REGISTRY/citi-financial-planning-automation-mcp-server:$GITHUB_SHA
+        docker push $ECR_REGISTRY/citi-financial-planning-automation-mcp-server:latest
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Update ECS service
+      run: |
+        aws ecs update-service \
+          --cluster citi-financial-planning-automation-cluster \
+          --service citi-financial-planning-automation-mcp-server \
+          --force-new-deployment
+
+  distributed-test:
+    needs: deploy
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    
+    steps:
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Run distributed tests on ECS
+      run: |
+        for i in {1..4}; do
+          aws ecs run-task \
+            --cluster citi-financial-planning-automation-cluster \
+            --task-definition citi-financial-planning-automation-test-runner \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[subnet-12345],securityGroups=[sg-12345],assignPublicIp=ENABLED}" \
+            --overrides "{\"containerOverrides\":[{\"name\":\"test-runner\",\"environment\":[{\"name\":\"SHARD_INDEX\",\"value\":\"$i\"},{\"name\":\"SHARD_TOTAL\",\"value\":\"4\"},{\"name\":\"TAGS\",\"value\":\"@happy\"}]}]}" &
+        done
+        wait
